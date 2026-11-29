@@ -702,7 +702,7 @@ function veh(a) {{
   $('vn').textContent = `· ${{a.length}} rows, worst first`;
   $('vt').innerHTML = `
     <tr>
-      <th>Month</th><th>Customer</th><th>Chassis</th><th>Division</th><th>Area</th><th>Unit</th><th>Sales Person</th><th>Model</th><th>Package</th><th>Tenure</th><th>Qty</th><th>Declared</th><th>Actual</th><th>DP Var</th><th>Cash Loss</th><th>Price Var</th><th>VECV</th><th>Regi Gain</th><th>Dealer Comm Saved</th><th>Agent Comm</th><th id="nh" style="cursor:pointer" title="Click to reverse sort">Net P&amp;L ⬍</th><th>Status</th>
+      <th>Month</th><th>Customer</th><th>Chassis</th><th>Division</th><th>Area</th><th>Unit</th><th>Sales Person</th><th>Model</th><th>Package</th><th>Tenure</th><th>Qty</th><th>Declared Price</th><th>Actual Price</th><th>Price Var</th><th>Declared DP</th><th>Actual DP</th><th>DP Var</th><th>Cash Loss</th><th>VECV</th><th>Regi Gain</th><th>Dealer Comm Saved</th><th>Agent Comm</th><th id="nh" style="cursor:pointer" title="Click to reverse sort">Net P&amp;L ⬍</th><th>Status</th>
     </tr>
     ${{s.slice(0, lim).map(r => `
       <tr class="${{r.net < 0 ? 'l' : ''}}">
@@ -719,9 +719,11 @@ function veh(a) {{
         <td>${{r.q}}</td>
         <td>${{full(r.dp)}}</td>
         <td>${{full(r.ap)}}</td>
+        <td class="${{cl(r.pv)}}">${{r.pk === 'Cash' ? '-' : full(r.pv)}}</td>
+        <td>${{r.pk === 'Cash' ? '-' : full(r.ddp)}}</td>
+        <td>${{r.pk === 'Cash' ? '-' : full(r.adp)}}</td>
         <td class="${{r.pk === 'Cash' ? '' : cl(r.adp - r.ddp)}}">${{r.pk === 'Cash' ? '-' : full(r.adp - r.ddp)}}</td>
         <td class="neg-t">${{full(r.cl)}}</td>
-        <td class="${{cl(r.pv)}}">${{full(r.pv)}}</td>
         <td class="pos-t">${{full(r.vc)}}</td>
         <td class="pos-t">${{r.rg ? full(r.rg) : '-'}}</td>
         <td class="${{cl(r.dc)}}">${{r.dc ? full(r.dc) : '-'}}</td>
