@@ -104,7 +104,7 @@ def parse_excel():
     
     package_names = []
     package_groups = []
-    for r in range(24, 35):
+    for r in range(24, 40):
         pname = as_sheet.cell(r, 1).value
         pgroup = as_sheet.cell(r, 2).value
         if pname:
@@ -152,6 +152,8 @@ def parse_excel():
                 col_target = get_col_by_keyword(['5%', '29'], 13)
             elif '8%' in pkg:
                 col_target = get_col_by_keyword(['8%'], 15)
+            elif '7%' in pkg or '35' in pkg:
+                col_target = get_col_by_keyword(['7%'], None) or get_col_by_keyword(['35'], 31)
             elif '13.75%' in pkg or '60' in pkg:
                 col_target = get_col_by_keyword(['13.75%', '60'], 16)
                 
@@ -161,6 +163,14 @@ def parse_excel():
                     val = float(pm.cell(r, col_target).value or 0)
                 except:
                     val = 0.0
+            if val <= 0.0 and ('7%' in pkg or '35' in pkg):
+                try:
+                    f_ret = float(pm.cell(r, 6).value or 0)
+                    dp_c = float(pm.cell(r, dp_credit_col).value or 0)
+                    if f_ret > 0:
+                        val = float(round(((f_ret - dp_c) * 0.07 / 12.0) * 35.0 + f_ret, -3))
+                except:
+                    pass
             pkg_prices[pkg] = val
             
         price_master[model] = {
@@ -253,7 +263,8 @@ def parse_excel():
                 rg_amt = 0.0
             
             if pkg_group == 'Cash':
-                ddp = dp
+                ddp = 0.0
+                adp = 0.0
             elif pkg_group == 'Cash EMI':
                 ddp = pm_data['dce']
             else:
@@ -668,7 +679,7 @@ function veh(a) {{
         <td>${{r.q}}</td>
         <td>${{full(r.dp)}}</td>
         <td>${{full(r.ap)}}</td>
-        <td class="${{cl(r.adp - r.ddp)}}">${{full(r.adp - r.ddp)}}</td>
+        <td class="${{r.pk === 'Cash' ? '' : cl(r.adp - r.ddp)}}">${{r.pk === 'Cash' ? '-' : full(r.adp - r.ddp)}}</td>
         <td class="neg-t">${{full(r.cl)}}</td>
         <td class="${{cl(r.pv)}}">${{full(r.pv)}}</td>
         <td class="pos-t">${{full(r.vc)}}</td>
@@ -819,9 +830,9 @@ function parseClientWorkbook(wb, scope) {{
 
       const m = P[md], g = PKG[pi];
       const ap = Number(v(ws, apCol + r)) || 0;
-      const adp = Number(v(ws, adpCol + r)) || 0;
+      const adp = g === 'Cash' ? 0 : (Number(v(ws, adpCol + r)) || 0);
       const dp = m.pmap[pk] || 0;
-      const ddp = g === 'Cash' ? dp : g === 'Cash EMI' ? m.dce : m.dcc;
+      const ddp = g === 'Cash' ? 0 : g === 'Cash EMI' ? m.dce : m.dcc;
 
       const tn = String(v(ws, tnCol + r) || '').trim();
       const dc_amt = Number(v(ws, dcCol + r)) || 0;
