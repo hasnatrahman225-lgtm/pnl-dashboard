@@ -16,6 +16,12 @@ import time
 import json
 import datetime
 import openpyxl
+from decimal import Decimal, ROUND_HALF_UP
+
+def excel_round(val, decimals=-3):
+    factor = Decimal(10 ** (-decimals))
+    d = Decimal(str(val))
+    return float((d / factor).quantize(Decimal('1'), rounding=ROUND_HALF_UP) * factor)
 
 # Watcher logger to persist auto-sync events to sync_watcher.log
 if '--watch' in sys.argv:
@@ -138,6 +144,18 @@ def parse_excel():
             continue
         model = str(model).strip()
         
+        # Read base numbers from Price Master row r
+        pres_cash = float(pm.cell(r, 5).value or 0) # Col E: Present Cash
+        prop_retail = float(pm.cell(r, 6).value or 0) # Col F: Proposed Retail
+        prop_cash = float(pm.cell(r, 7).value or 0) # Col G: Proposed Cash
+        dp_credit = float(pm.cell(r, dp_credit_col).value or 0) # Col J: DP (CC & CNC)
+        try:
+            dp_cashemi = float(pm.cell(r, dp_cashemi_col).value or 0)
+        except:
+            dp_cashemi = 0.0
+        if dp_cashemi <= 0.0 and pres_cash > 0:
+            dp_cashemi = pres_cash * 0.40
+
         # Build prices for each package dynamically
         pkg_prices = {}
         for pkg in package_names:
@@ -152,6 +170,8 @@ def parse_excel():
                 col_target = get_col_by_keyword(['5%', '29'], 13)
             elif '8%' in pkg:
                 col_target = get_col_by_keyword(['8%'], 15)
+            elif '9%' in pkg or '36' in pkg:
+                col_target = get_col_by_keyword(['9%'], None)
             elif '7%' in pkg or '35' in pkg:
                 col_target = get_col_by_keyword(['7%'], None) or get_col_by_keyword(['35'], 31)
             elif '13.75%' in pkg or '60' in pkg:
@@ -163,24 +183,44 @@ def parse_excel():
                     val = float(pm.cell(r, col_target).value or 0)
                 except:
                     val = 0.0
-            if val <= 0.0 and ('7%' in pkg or '35' in pkg):
-                try:
-                    f_ret = float(pm.cell(r, 6).value or 0)
-                    dp_c = float(pm.cell(r, dp_credit_col).value or 0)
-                    if f_ret > 0:
-                        val = float(round(((f_ret - dp_c) * 0.07 / 12.0) * 35.0 + f_ret, -3))
-                except:
-                    pass
+
+            # Dynamic formula calculation fallback if cell has no pre-cached value
+            if val <= 0.0:
+                pkg_l = pkg.lower()
+                if pkg_l == 'cash':
+                    val = prop_cash
+                elif 'cash emi' in pkg_l:
+                    if pres_cash > 0:
+                        val = (pres_cash - dp_cashemi) * 0.1375 + pres_cash
+                elif '5%' in pkg_l and '24' in pkg_l:
+                    if prop_retail > 0:
+                        val = excel_round(((prop_retail - dp_credit) * 0.05 / 12.0 * 24.0) + prop_retail, -3)
+                elif '5%' in pkg_l:
+                    if prop_retail > 0:
+                        val = excel_round(((prop_retail - dp_credit) * 0.05 / 12.0 * 29.0) + prop_retail, -3)
+                elif '8%' in pkg_l:
+                    if prop_retail > 0:
+                        val = excel_round(((prop_retail - dp_credit) * 0.08 / 12.0 * 29.0) + prop_retail, -3)
+                elif '9%' in pkg_l or '36' in pkg_l:
+                    if prop_retail > 0:
+                        val = excel_round(((prop_retail - dp_credit) * 0.09 / 12.0 * 36.0) + prop_retail, -3)
+                elif '7%' in pkg_l or '35' in pkg_l:
+                    if prop_retail > 0:
+                        val = excel_round(((prop_retail - dp_credit) * 0.07 / 12.0 * 35.0) + prop_retail, -3)
+                elif '13.75%' in pkg_l or '60' in pkg_l:
+                    if prop_retail > 0:
+                        val = ((prop_retail - dp_credit) * 0.1375 / 12.0 * 60.0) + prop_retail
+
             pkg_prices[pkg] = val
             
         price_master[model] = {
             'sg': str(pm.cell(r, 1).value or '').strip(),
-            'pres_cash': float(pm.cell(r, 5).value or 0), # Col E is Present Cash
+            'pres_cash': pres_cash,
             'cd': float(pm.cell(r, cash_diff_col).value or 0),
             'rg': float(pm.cell(r, regi_col).value or 0),
             'pkg_prices': pkg_prices,
-            'dce': float(pm.cell(r, dp_cashemi_col).value or 0),
-            'dcc': float(pm.cell(r, dp_credit_col).value or 0)
+            'dce': dp_cashemi,
+            'dcc': dp_credit
         }
             
     # Read Area & Units
@@ -749,12 +789,13 @@ function parseClientWorkbook(wb, scope) {{
   }}
 
   // Check headers in Price Master Row 5
-  let colCash = 'G', colCashEmi = 'Q', col5_29 = 'M', col5_24 = 'N', col8_29 = 'O', col13_60 = 'P';
+  let colCash = 'G', colCashEmi = 'Q', col5_29 = 'M', col5_24 = 'N', col8_29 = 'O', col13_60 = 'P', col7_35 = 'AE';
   for (let c = 1; c <= 35; c++) {{
     const cl = XLSX.utils.encode_col(c - 1);
     const h = String(v(pm, cl + '5') || '').toLowerCase().trim();
     if (h.includes('proposed cash')) colCash = cl;
     else if (h.includes('cash emi') && h.includes('price')) colCashEmi = cl;
+    else if (h.includes('7%') || h.includes('35')) col7_35 = cl;
     else if (h.includes('price') && !h.includes('profit') && !h.includes('instl') && !h.includes('check')) {{
       if (h.includes('5%') && h.includes('24')) col5_24 = cl;
       else if (h.includes('5%') && h.includes('29')) col5_29 = cl;
@@ -767,6 +808,13 @@ function parseClientWorkbook(wb, scope) {{
   for (let r = 6; r <= 28; r++) {{
     const m = v(pm, 'C' + r);
     if (m) {{
+      const pres_cash = Number(v(pm, 'E' + r)) || 0;
+      const prop_retail = Number(v(pm, 'F' + r)) || 0;
+      const prop_cash = Number(v(pm, 'G' + r)) || 0;
+      const dp_credit = Number(v(pm, 'J' + r)) || 0;
+      let dp_cashemi = Number(v(pm, 'K' + r)) || 0;
+      if (!dp_cashemi && pres_cash) dp_cashemi = pres_cash * 0.40;
+
       const pmap = {{}};
       PKN.forEach(pkg => {{
         let tc = colCash;
@@ -775,18 +823,32 @@ function parseClientWorkbook(wb, scope) {{
         else if (pkg.includes('5%') && pkg.includes('24')) tc = col5_24;
         else if (pkg.includes('5%')) tc = col5_29;
         else if (pkg.includes('8%')) tc = col8_29;
+        else if (pkg.includes('7%') || pkg.includes('35')) tc = col7_35;
         else if (pkg.includes('13.75%') || pkg.includes('60')) tc = col13_60;
-        pmap[pkg] = Number(v(pm, tc + r)) || 0;
+
+        let val = tc ? (Number(v(pm, tc + r)) || 0) : 0;
+        if (!val) {{
+          const pl = pkg.toLowerCase();
+          if (pl === 'cash') val = prop_cash;
+          else if (pl.includes('cash emi')) val = (pres_cash - dp_cashemi) * 0.1375 + pres_cash;
+          else if (pl.includes('5%') && pl.includes('24')) val = Math.round((((prop_retail - dp_credit) * 0.05 / 12 * 24) + prop_retail) / 1000) * 1000;
+          else if (pl.includes('5%')) val = Math.round((((prop_retail - dp_credit) * 0.05 / 12 * 29) + prop_retail) / 1000) * 1000;
+          else if (pl.includes('8%')) val = Math.round((((prop_retail - dp_credit) * 0.08 / 12 * 29) + prop_retail) / 1000) * 1000;
+          else if (pl.includes('9%') || pl.includes('36')) val = Math.round((((prop_retail - dp_credit) * 0.09 / 12 * 36) + prop_retail) / 1000) * 1000;
+          else if (pl.includes('7%') || pl.includes('35')) val = Math.round((((prop_retail - dp_credit) * 0.07 / 12 * 35) + prop_retail) / 1000) * 1000;
+          else if (pl.includes('13.75%') || pl.includes('60')) val = ((prop_retail - dp_credit) * 0.1375 / 12 * 60) + prop_retail;
+        }}
+        pmap[pkg] = val;
       }});
 
       P[String(m).trim()] = {{
         sg: String(v(pm, 'A' + r) || '').trim(),
-        pres_cash: Number(v(pm, 'E' + r)) || 0, // Col E: Present Cash
+        pres_cash,
         cd: Number(v(pm, 'I' + r)) || 0,
         rg: Number(v(pm, 'AC' + r)) || 0,
         pmap,
-        dce: Number(v(pm, 'K' + r)) || 0,
-        dcc: Number(v(pm, 'J' + r)) || 0
+        dce: dp_cashemi,
+        dcc: dp_credit
       }};
     }}
   }}
