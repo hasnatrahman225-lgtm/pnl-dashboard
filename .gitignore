@@ -1,0 +1,19 @@
+# Backups and temporary files
+*.xlsx.bak
+*_backup*.xlsx
+*_temp*.xlsx
+temp_sheets.xlsx
+*.log
+__pycache__/
+*.pyc
+*.ps1
+test_*.py
+inspect_*.py
+verify_*.py
+check_*.py
+apply_*.py
+add_*.py
+calc_*.py
+fix_*.py
+patch_*.py
+.github/workflows/sync_dashboard.yml
