@@ -361,7 +361,8 @@ def parse_excel():
     return all_rows, unit_employees
 
 def build_html_page(title, scope, is_national, rows, emp_map):
-    now = datetime.datetime.now()
+    bd_tz = datetime.timezone(datetime.timedelta(hours=6))
+    now = datetime.datetime.now(bd_tz)
     upd_str = now.strftime('%d-%b-%Y %I:%M %p')
     
     if is_national:
@@ -1003,6 +1004,7 @@ $('expBtn').onclick = () => {{
 }};
 // Live Auto-Sync & Manual Refresh System
 let lastDataUpd = D.upd || '';
+let lastXlMeta = '';
 let isChecking = false;
 let rotAngle = 0;
 
@@ -1023,46 +1025,64 @@ async function checkLiveUpdates(isManual = false) {{
   
   let updated = false;
 
-  // 1. Try direct Excel fetch if served via HTTP server alongside workbook
   try {{
-    const xlRes = await fetch('HeadOffice_Master_PnL.xlsx?_t=' + Date.now(), {{ cache: 'no-store' }});
-    if (xlRes.ok) {{
-      const buf = await xlRes.arrayBuffer();
-      if (typeof XLSX !== 'undefined') {{
-        const wb = XLSX.read(buf, {{ type: 'array' }});
-        const fresh = parseClientWorkbook(wb, D.scope || 'National');
-        if (fresh && fresh.rows && fresh.rows.length) {{
-          D = fresh;
-          R = D.rows;
-          E = D.emp || {{}};
-          lastDataUpd = D.upd || new Date().toISOString();
-          $('upd').textContent = D.upd + ' (Direct Excel Sync)';
-          go(false);
-          showToast('⚡ Live Update: Dashboard synced directly from HeadOffice_Master_PnL.xlsx!');
-          updated = true;
+    const isLocalServer = ['localhost', '127.0.0.1'].includes(window.location.hostname);
+
+    // 1. Try direct Excel fetch ONLY on local HTTP server when workbook modified metadata changes
+    if (isLocalServer) {{
+      try {{
+        const ctrl = new AbortController();
+        const tid = setTimeout(() => ctrl.abort(), 8000);
+        const headRes = await fetch('HeadOffice_Master_PnL.xlsx?_t=' + Date.now(), {{ method: 'HEAD', cache: 'no-store', signal: ctrl.signal }});
+        clearTimeout(tid);
+        if (headRes.ok) {{
+          const meta = (headRes.headers.get('Last-Modified') || '') + '|' + (headRes.headers.get('Content-Length') || '');
+          if (meta && meta !== lastXlMeta && lastXlMeta !== '') {{
+            const xlRes = await fetch('HeadOffice_Master_PnL.xlsx?_t=' + Date.now(), {{ cache: 'no-store' }});
+            if (xlRes.ok && typeof XLSX !== 'undefined') {{
+              const buf = await xlRes.arrayBuffer();
+              const wb = XLSX.read(buf, {{ type: 'array' }});
+              const fresh = parseClientWorkbook(wb, D.scope || 'National');
+              if (fresh && fresh.rows && fresh.rows.length) {{
+                lastXlMeta = meta;
+                D = fresh;
+                R = D.rows;
+                E = D.emp || {{}};
+                lastDataUpd = D.upd || new Date().toISOString();
+                $('upd').textContent = D.upd + ' (Direct Excel Sync)';
+                go(false);
+                showToast('⚡ Live Update: Dashboard synced directly from HeadOffice_Master_PnL.xlsx!');
+                updated = true;
+              }}
+            }}
+          }} else if (meta && lastXlMeta === '') {{
+            lastXlMeta = meta;
+          }}
         }}
+      }} catch (errXl) {{
+        // Local Excel fetch unavailable, fall back to HTML sync
       }}
     }}
-  }} catch (errXl) {{
-    // Direct Excel fetch not reachable or CORS restricted, proceed to HTML sync
-  }}
 
-  // 2. Fetch latest HTML dashboard file from server/cloud
-  if (!updated) {{
-    try {{
-      const url = window.location.href.split('#')[0].split('?')[0];
-      if (window.location.protocol !== 'file:') {{
+    // 2. Fetch latest HTML dashboard file from server/cloud (fast, lightweight ~100KB)
+    if (!updated && window.location.protocol !== 'file:') {{
+      try {{
+        const url = window.location.href.split('#')[0].split('?')[0];
+        const ctrl = new AbortController();
+        const tid = setTimeout(() => ctrl.abort(), 10000);
         const res = await fetch(url + '?_t=' + Date.now(), {{ 
           cache: 'no-store', 
-          headers: {{ 'Cache-Control': 'no-cache', 'Pragma': 'no-cache' }} 
+          headers: {{ 'Cache-Control': 'no-cache', 'Pragma': 'no-cache' }},
+          signal: ctrl.signal
         }});
+        clearTimeout(tid);
         if (res.ok) {{
           const txt = await res.text();
-          const match = txt.match(/<script id="data" type="application\/json">([\s\S]*?)<\/script>/);
+          const match = txt.match(/<script id="data" type="application\\/json">([\\s\\S]*?)<\\/script>/);
           if (match) {{
             const fresh = JSON.parse(match[1]);
-            if (fresh && fresh.upd && fresh.upd !== lastDataUpd) {{
-              lastDataUpd = fresh.upd;
+            if (fresh && fresh.rows && (fresh.upd !== lastDataUpd || fresh.rows.length !== R.length)) {{
+              lastDataUpd = fresh.upd || '';
               D = fresh;
               R = D.rows;
               E = D.emp || {{}};
@@ -1073,23 +1093,22 @@ async function checkLiveUpdates(isManual = false) {{
             }}
           }}
         }}
-      }}
-    }} catch (e) {{}}
-  }}
-
-  if (isManual) {{
-    if (syncText) syncText.textContent = 'Sync / Refresh Now';
-    if (!updated) {{
-      showToast('✅ Up to date: You are already viewing the latest data.');
+      }} catch (e) {{}}
     }}
+
+    if (isManual) {{
+      if (!updated) {{
+        showToast('✅ Up to date: You are already viewing the latest data.');
+      }}
+    }}
+  }} finally {{
+    if (isManual && syncText) syncText.textContent = 'Sync / Refresh Now';
+    if (syncStatus) {{
+      const timeStr = new Date().toLocaleTimeString([], {{ hour: '2-digit', minute: '2-digit', second: '2-digit' }});
+      syncStatus.textContent = 'Last synced at ' + timeStr + ' (Auto every 15s)';
+    }}
+    isChecking = false;
   }}
-  
-  if (syncStatus) {{
-    const timeStr = new Date().toLocaleTimeString([], {{ hour: '2-digit', minute: '2-digit', second: '2-digit' }});
-    syncStatus.textContent = 'Last synced at ' + timeStr + ' (Auto every 15s)';
-  }}
-  
-  isChecking = false;
 }}
 
 // Hook up manual sync button
@@ -1199,12 +1218,108 @@ def run_sync():
                     pass
             print(f"  -> Mirrored all updated HTML & Excel files to {mirror_dir}")
 
+        auto_push_to_github(rows)
+
         print(f"[{datetime.datetime.now().strftime('%H:%M:%S')}] Sync complete! All dashboards updated successfully.\n")
     except Exception as e:
         import traceback
         traceback.print_exc()
         print(f"Error during sync: {e}", file=sys.stderr)
         raise e
+
+def find_git_exe():
+    import shutil
+    git_exe = shutil.which('git')
+    if git_exe:
+        return git_exe
+    for cand in [
+        r'C:\src\flutter\bin\mingit\cmd\git.exe',
+        r'C:\Program Files\Git\cmd\git.exe',
+        r'C:\Program Files (x86)\Git\cmd\git.exe',
+    ]:
+        if os.path.exists(cand):
+            return cand
+    return None
+
+def auto_push_to_github(rows):
+    if os.environ.get('GITHUB_ACTIONS') == 'true' or '--no-push' in sys.argv:
+        return
+    repo_dir = os.path.dirname(os.path.abspath(__file__))
+    if not os.path.exists(os.path.join(repo_dir, '.git')):
+        return
+    git_exe = find_git_exe()
+    if not git_exe:
+        print("  -> Notice: Git not found locally; skipped GitHub auto-push.")
+        return
+
+    import subprocess
+    env = os.environ.copy()
+    env['GIT_TERMINAL_PROMPT'] = '0'
+    kwargs = {'cwd': repo_dir, 'env': env, 'capture_output': True, 'text': True, 'timeout': 60}
+    if os.name == 'nt':
+        kwargs['creationflags'] = getattr(subprocess, 'CREATE_NO_WINDOW', 0x08000000)
+
+    def run_git(*args):
+        return subprocess.run([git_exe, *args], **kwargs)
+
+    try:
+        run_git('config', '--global', 'credential.helper', 'wincred')
+
+        files_to_stage = [
+            'HeadOffice_Master_PnL.xlsx',
+            'sync_pnl.py',
+            'index.html',
+            'National - Package & Price P&L Dashboard.html',
+            'Div-1 - Package & Price P&L Dashboard.html',
+            'Div-2 - Package & Price P&L Dashboard.html',
+            'Div-3 - Package & Price P&L Dashboard.html',
+            'Rig-1 - Package & Price P&L Dashboard.html',
+            '.gitignore',
+            '.github/workflows/main.yml',
+        ]
+        existing_files = [f for f in files_to_stage if os.path.exists(os.path.join(repo_dir, f))]
+
+        staged_ok = False
+        add_res = None
+        for _ in range(3):
+            add_res = run_git('add', '--', *existing_files)
+            if add_res.returncode == 0:
+                staged_ok = True
+                break
+            time.sleep(1.5)
+        if not staged_ok:
+            print(f"  -> Notice: Could not stage files for GitHub push: {(add_res.stderr or '').strip()}")
+            return
+
+        diff_res = run_git('diff', '--cached', '--quiet')
+        has_staged_changes = (diff_res.returncode != 0)
+
+        if has_staged_changes:
+            div_counts = {}
+            for r in rows:
+                div_counts[r['d']] = div_counts.get(r['d'], 0) + 1
+            div_summary = ', '.join(f"{k}: {v}" for k, v in sorted(div_counts.items()))
+            msg = f"Auto-sync P&L Dashboard: {len(rows)} vehicles ({div_summary})"
+            commit_res = run_git('commit', '-m', msg)
+            if commit_res.returncode != 0:
+                print(f"  -> Notice: Git commit skipped/failed: {(commit_res.stderr or '').strip()}")
+                return
+
+        push_res = run_git('push', 'origin', 'main')
+        if push_res.returncode != 0:
+            run_git('fetch', 'origin', 'main')
+            run_git('merge', '--no-edit', '-X', 'ours', 'origin/main')
+            push_res = run_git('push', 'origin', 'main')
+
+        if push_res.returncode == 0:
+            if has_staged_changes:
+                print("  -> Pushed latest Excel & dashboards to GitHub (Live site updating in ~30s)!")
+            elif 'Everything up-to-date' not in (push_res.stderr or ''):
+                print("  -> Synced pending commits to GitHub.")
+        else:
+            print(f"  -> Warning: GitHub push failed: {(push_res.stderr or push_res.stdout).strip()}")
+    except Exception as ex:
+        print(f"  -> Notice: GitHub auto-push skipped ({ex})")
 
 def run_sync_with_retry(max_retries=3, delay=2.0):
     for attempt in range(1, max_retries + 1):

@@ -32,6 +32,7 @@ jobs:
         run: pip install openpyxl requests
 
       - name: Fetch Latest Excel from OneDrive
+        if: github.event_name != 'push'
         env:
           ONEDRIVE_EXCEL_URL: ${{ secrets.ONEDRIVE_EXCEL_URL }}
         run: |
